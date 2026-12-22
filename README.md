@@ -157,6 +157,28 @@ Before making requests, configure your language and method:
 2. Enter the library method/function name (e.g., `client.chat.completions.create`)
 3. The language saves when you pick it; click **Save** next to the method
 
+### Choose the Provider per Request
+
+Add these to the URL to override your settings for one request:
+
+| Option | Values |
+|---|---|
+| `provider` | `chatgpt`, `claude`, `gemini`, `zai` |
+| `model` | A model name. Without `provider`, its name picks one: `gpt-…`, `claude-…`, `gemini-…`, `glm-…` |
+| `temporary` | `true` or `false`, to use a temporary chat or not |
+
+```
+https://YOUR_SERVER/app/YOUR_ROOM_ID/chat/completions?provider=gemini&temporary=true
+```
+
+With the OpenAI libraries for Python and Node.js you can put them in the base URL:
+
+```
+https://YOUR_SERVER/app/YOUR_ROOM_ID?provider=gemini&temporary=true
+```
+
+`model` does not change the model selected on the provider's website. Each provider, and its temporary chat, uses its own browser tab.
+
 ### Example Requests
 
 #### Python with OpenAI Library

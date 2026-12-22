@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
 import { languageIcons } from '@assets/icons';
+import { PROVIDERS } from '@src/pages/shared/providers';
 import { saveSettings, useApiUrl, useConnection, useSettings } from './useExtensionState';
 
 type Language = keyof typeof languageIcons;
@@ -76,6 +77,7 @@ export const ApiUrlSection = () => {
   const { status } = useConnection();
   const { language } = useSettings();
   const example = LANGUAGES[language as Language]?.example(apiUrl);
+  const optionsUrl = `${apiUrl}?provider=claude&temporary=true`;
 
   return (
     <section>
@@ -103,6 +105,18 @@ export const ApiUrlSection = () => {
         ) : (
           <span className="text-muted">Connect first, then you can send a test request from here.</span>
         )}
+      </div>
+
+      <div className="mt-8">
+        <h3 className="text-sm font-semibold">Choose per request</h3>
+        <p className="mt-1 text-sm text-muted">
+          Add options to the address to use another provider or a temporary chat, without changing
+          your settings. <code>provider</code> can be {Object.keys(PROVIDERS).join(', ')}.
+        </p>
+        <div className="mt-3 flex items-center gap-3 rounded-lg border border-line py-2 pr-2 pl-4">
+          <code className="min-w-0 flex-1 font-mono text-sm break-all">{optionsUrl}</code>
+          <CopyButton text={apiUrl && optionsUrl} label="Copy" />
+        </div>
       </div>
 
       <fieldset className="mt-8 min-w-0">

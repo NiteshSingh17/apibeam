@@ -66,12 +66,6 @@ const getProvider = async (): Promise<Provider> => {
   });
 };
 
-const getProviderUrl = async (): Promise<string> => {
-  const provider = await getProvider();
-  const useTemporaryChat = await getUseTemporaryChat();
-  return buildProviderUrl(provider, useTemporaryChat);
-};
-
 const getUseTemporaryChat = async (): Promise<boolean> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["settings"], (result) => {
@@ -89,12 +83,75 @@ const getConnectUrl = async () => {
 
 getRoomId();
 
-let tabId: undefined | number;
+// Each provider, and its temporary chat, gets its own tab.
+const chatTabs = new Map<string, Promise<number>>();
 
-// The next request then opens a tab for the current provider.
-const forgetChatTab = () => {
-  tabId = undefined;
+// Requests each tab still has to answer, oldest first.
+type WaitingRequest = { requestId?: string; receivedAt: number };
+const waitingRequests = new Map<number, WaitingRequest[]>();
+// The server gives up on a request after this long.
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+
+const getWaitingRequests = (tabId: number) =>
+  (waitingRequests.get(tabId) ?? []).filter(
+    (request) => Date.now() - request.receivedAt < REQUEST_TIMEOUT_MS
+  );
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Returns the open tab for this key, or opens one and gives it time to load. */
+const getChatTab = (key: string, url: string): Promise<number> => {
+  const previous = chatTabs.get(key);
+  const find = async () => {
+    const tabId = await previous?.catch(() => undefined);
+    if (tabId !== undefined && (await chrome.tabs.get(tabId).then(Boolean, () => false))) {
+      return tabId;
+    }
+    const tab = await chrome.tabs.create({ url, active: true });
+    await wait(5000);
+    return tab.id as number;
+  };
+  // Saved right away, so requests that arrive together share one tab.
+  const current = find();
+  chatTabs.set(key, current);
+  return current;
 };
+
+const askTab = async (tabId: number, message: object, retries = 3): Promise<void> => {
+  try {
+    await chrome.tabs.sendMessage(tabId, message);
+  } catch (error: any) {
+    // The page's content script is not there yet, so nothing was sent.
+    if (retries > 0 && error?.message?.includes('Receiving end does not exist')) {
+      await wait(2000);
+      return askTab(tabId, message, retries - 1);
+    }
+  }
+};
+
+const handleServerMessage = async (msg: any) => {
+  const receivedAt = Date.now();
+  // Options from the request's URL win over the saved settings.
+  const requested = msg?.options ?? {};
+  const provider: Provider =
+    Object.keys(PROVIDERS).includes(requested.provider) ? requested.provider : await getProvider();
+  const useTemporaryChat: boolean = requested.temporary ?? (await getUseTemporaryChat());
+
+  const tabId = await getChatTab(
+    `${provider}:${useTemporaryChat}`,
+    buildProviderUrl(provider, useTemporaryChat)
+  );
+
+  waitingRequests.set(tabId, [
+    ...getWaitingRequests(tabId),
+    { requestId: msg?.requestId, receivedAt },
+  ]);
+  await askTab(tabId, { type: "ask_question", content: msg, useTemporaryChat });
+};
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  waitingRequests.delete(tabId);
+});
 let socket: Socket | undefined;
 
 const broadcastConnectionStatus = () => {
@@ -149,68 +206,10 @@ async function connectWS() {
     socket.on("connect_error", (err) => handleErrorOnConnect(err));
     socket.on("connect_failed", (err) => handleErrorOnConnect(err));
 
-    socket.on("serverMessage", async (msg) => {
-      const provider = await getProvider();
-      const useTemporaryChat = await getUseTemporaryChat();
-      const providerUrl = buildProviderUrl(provider, useTemporaryChat);
-      var tabCreated = false;
-      // Helper to send message with retry logic
-      const sendMessageToTabWithRetry = async (id: number, retries = 3, delay = 2000) => {
-        try {
-          const tab = await chrome.tabs.get(id);
-          if (tab) {
-            chrome.tabs.sendMessage(id, {
-              type: "ask_question",
-              content: msg,
-              useTemporaryChat: useTemporaryChat,
-            }, (response) => {
-              if (chrome.runtime.lastError) {
-                if(tabCreated) return;
-                // Retry if content script not ready
-                if (retries > 0 && chrome.runtime.lastError.message?.includes('Receiving end does not exist')) {
-                  setTimeout(() => {
-                    sendMessageToTabWithRetry(id, retries - 1, delay);
-                  }, delay);
-                }
-              } else {
-              }
-            });
-          }
-        } catch (err) {
-          if(tabCreated) return;
-          chrome.tabs.create(
-            { url: providerUrl, active: true },
-            (newTab) => {
-              if (newTab.id) {
-                tabId = newTab.id;
-                  if(newTab.id)
-                  sendMessageToTabWithRetry(newTab.id, 3, 2000);
-              }
-            }
-          );
-        }
-      };
-
-      // Try to send to existing tab
-      if (tabId) {
-        sendMessageToTabWithRetry(tabId);
-      } else {
-        tabCreated = true;
-        // No tab exists, create one
-        chrome.tabs.create(
-          { url: providerUrl, active: true },
-          (tab) => {
-            if (tab.id) {
-              tabId = tab.id;
-              // Wait longer for new tab content script to load
-              setTimeout(() => {
-                if(tab.id)
-                sendMessageToTabWithRetry(tab.id, 3, 2000);
-              }, 5000);
-            }
-          }
-        );
-      }
+    socket.on("serverMessage", (msg) => {
+      handleServerMessage(msg).catch((error) =>
+        console.error("ApiBeam: could not open the chat tab", error)
+      );
     });
   } catch (e: any) {
     handleErrorOnConnect(e);
@@ -240,8 +239,18 @@ chrome.runtime.onMessage.addListener(
   async (msg: AgentMessage, _sender, sendResponse) => {
     const tabId = _sender.tab?.id;
     if (msg.type === "question_answer") {
+      if (!tabId) return;
+      const [request, ...rest] = getWaitingRequests(tabId);
+      waitingRequests.set(tabId, rest);
+      // Not a reply to a request, such as a chat the user typed themselves.
+      if (!request) return;
       const roomId = await getRoomId();
-      socket?.emit("clientResponse", { roomId, message: msg.content });
+      // Older servers send no request ID and match replies by order.
+      socket?.emit("clientResponse", {
+        roomId,
+        requestId: request.requestId,
+        message: msg.content,
+      });
     } else if (msg.type === "set_settings") {
       // Merge: each control on the settings page saves only its own value.
       chrome.storage.local.get("settings", (result) => {
@@ -284,7 +293,6 @@ chrome.runtime.onMessage.addListener(
       });
     } else if (msg.type === "set_provider") {
       const provider = msg.content as Provider;
-      if (provider !== (await getProvider())) forgetChatTab();
       chrome.storage.local.set({ provider }, () => {
         if (tabId) {
           chrome.tabs.sendMessage(tabId, {
