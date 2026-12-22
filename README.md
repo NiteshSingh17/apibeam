@@ -1,8 +1,8 @@
 <div align="center">
   <img src="public/icon-128.png" alt="ApiBeam Logo" width="128" height="128" />
   <h1>ApiBeam</h1>
-  <p><strong>Convert your ChatGPT, Claude, or z.ai account into an API</strong></p>
-  <p>A Chrome/Firefox extension that bridges your ChatGPT, Claude, or z.ai account to your applications through a simple REST API</p>
+  <p><strong>Convert your ChatGPT, Claude, Gemini, or z.ai account into an API</strong></p>
+  <p>A Chrome/Firefox extension that bridges your ChatGPT, Claude, Gemini, or z.ai account to your applications through a simple REST API</p>
 </div>
 
 ---
@@ -12,21 +12,21 @@ https://github.com/user-attachments/assets/6543dbb2-d9ef-4d06-84cf-578e2283d074
 
 ## 🚀 Overview
 
-ApiBeam is a powerful browser extension that transforms your ChatGPT, Claude, or z.ai account into a programmatic API. Instead of manually interacting with these web interfaces, ApiBeam allows you to:
+ApiBeam is a powerful browser extension that transforms your ChatGPT, Claude, Gemini, or z.ai account into a programmatic API. Instead of manually interacting with these web interfaces, ApiBeam allows you to:
 
-- Send API requests from your applications to your ChatGPT, Claude, or z.ai account
+- Send API requests from your applications to your ChatGPT, Claude, Gemini, or z.ai account
 - Receive structured responses in JSON format
 - Configure language-specific prompts for consistent API-like responses
-- Switch between ChatGPT, Claude, and z.ai providers with a single click
+- Switch between ChatGPT, Claude, Gemini, and z.ai providers with a single click
 - Maintain full control of your data (everything runs locally on your machine)
 
-**Perfect for**: Developers who want to use ChatGPT, Claude, or z.ai as a backend service without API costs or API keys.
+**Perfect for**: Developers who want to use ChatGPT, Claude, Gemini, or z.ai as a backend service without API costs or API keys.
 
 ---
 
 ## ✨ Features
 
-- 🔌 **Simple REST API** - Access ChatGPT, Claude, or z.ai via HTTP requests
+- 🔌 **Simple REST API** - Access ChatGPT, Claude, Gemini, or z.ai via HTTP requests
 - 🌍 **Cross-Browser Support** - Works on Chrome and Firefox (Manifest V3)
 - ⚡ **Real-time WebSocket Connection** - Low-latency server-to-extension communication
 - 🔒 **Local & Private** - All data stays on your machine, no third-party servers
@@ -42,7 +42,7 @@ ApiBeam is a powerful browser extension that transforms your ChatGPT, Claude, or
 - Node.js >= 18.17.1
 - npm or yarn
 - Chrome or Firefox browser
-- Active ChatGPT, Claude, and/or z.ai account
+- Active ChatGPT, Claude, Gemini, and/or z.ai account
 
 ---
 
@@ -125,7 +125,7 @@ ApiBeam Server (Middleware)
     ↓
 Chrome Extension (Running on Your Computer)
     ↓
-ChatGPT / Claude / z.ai Web Interface
+ChatGPT / Claude / Gemini / z.ai Web Interface
     ↓
 Response travels back through the same chain
 ```
@@ -134,7 +134,7 @@ Response travels back through the same chain
 
 1. **Your Application** sends an HTTP request to the ApiBeam server with a prompt
 2. **ApiBeam Server** receives the request and broadcasts it via WebSocket
-3. **Chrome Extension** receives the message and injects it into your AI provider (ChatGPT, Claude, or z.ai)
+3. **Chrome Extension** receives the message and injects it into your AI provider (ChatGPT, Claude, Gemini, or z.ai)
 4. **The provider** processes the request and returns a response
 5. **Extension** captures the response stream and sends it back through WebSocket
 6. **Server** returns the structured response to your application
@@ -155,7 +155,7 @@ Before making requests, configure your language and method:
 
 1. Select your programming language (Node.js, Python, Go, Ruby, PHP)
 2. Enter the library method/function name (e.g., `client.chat.completions.create`)
-3. Click **Save Configuration**
+3. The language saves when you pick it; click **Save** next to the method
 
 ### Example Requests
 
@@ -207,10 +207,10 @@ console.log(message.choices[0].message.content);
 
 The extension provides a comprehensive settings panel where you can:
 
+- **Choose a Provider**: ChatGPT, Claude, Gemini, or z.ai
 - **Select Programming Language**: Choose from Node.js, Python, Go, Ruby, PHP
 - **Set Method Name**: Specify the API method being used
 - **View Connection Status**: Monitor if your extension is connected to the server
-- **Check Network Speed**: Real-time network performance metrics
 - **Copy API URL**: Easily copy your unique API endpoint
 
 ### Storage
@@ -236,7 +236,7 @@ yarn setup-and-start
 ```
 
 2. Open the **ApiBeam extension → Settings**.
-3. Under **Custom API Base URL**, click **Edit** and paste your server URL (e.g. `http://localhost:3000`), then click **Save**.
+3. Under **Server**, enter your server URL (e.g. `http://localhost:3000`), then click **Save** and connect again.
 
 That's it — the extension will now route all requests through your own server.
 
@@ -275,10 +275,10 @@ That's it — the extension will now route all requests through your own server.
 - Ensure ChatGPT is fully loaded
 - Check browser console for errors
 
-### Claude / z.ai Detection Failed
+### Claude / Gemini / z.ai Detection Failed
 
-**Problem**: Extension can't find the Claude or z.ai input field
-- **Solution**: Make sure you're on `https://claude.ai` or `https://chat.z.ai`
+**Problem**: Extension can't find the Claude, Gemini, or z.ai input field
+- **Solution**: Make sure you're on `https://claude.ai`, `https://gemini.google.com`, or `https://chat.z.ai`
 - Ensure the page is fully loaded
 - Check browser console for errors
 
@@ -304,7 +304,7 @@ apibeam/
 ├── src/
 │   ├── pages/
 │   │   ├── background/       # Background service worker
-│   │   ├── content/          # Content scripts (ChatGPT, Claude, z.ai)
+│   │   ├── content/          # Content scripts (ChatGPT, Claude, Gemini, z.ai)
 │   │   │   └── components/
 │   │   │       ├── chatgpt/  # ChatGPT provider integration
 │   │   │       ├── claude/   # Claude provider integration

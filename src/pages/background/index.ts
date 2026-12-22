@@ -1,36 +1,17 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 
-// Default API base URL; can be overridden via chrome.storage "apiBaseUrl"
-export const DEFAULT_API_BASE_URL = "https://apibeam.bitsmall.in/";
-const chatgptBaseUrl = "https://chatgpt.com";
-const claudeBaseUrl = "https://claude.ai/new";
-const zaiBaseUrl = "https://chat.z.ai";
+import {
+  DEFAULT_API_BASE_URL,
+  PROVIDERS,
+  normalizeBaseUrl,
+} from "../shared/providers";
+import type { ConnectionStatus, Provider, SettingsSchema } from "../shared/providers";
 
-// Helper function to build provider URL with query params for temporary chat
-const buildProviderUrl = (provider: Provider, useTemporaryChat: boolean): string => {
-  if (provider === 'claude') {
-    const url = claudeBaseUrl;
-    return useTemporaryChat ? `${url}?incognito=` : url;
-  } else {
-    const url = provider === 'zai' ? zaiBaseUrl : chatgptBaseUrl;
-    return useTemporaryChat ? `${url}?temporary-chat=true` : url;
-  }
-};
+const buildProviderUrl = (provider: Provider, useTemporaryChat: boolean): string =>
+  PROVIDERS[provider][useTemporaryChat ? "temporaryChat" : "newChat"];
 
-export type Provider = 'chatgpt' | 'claude' | 'zai';
-
-export type SettingsSchema = {
-  language: string;
-  method: string;
-  roomId: string;
-  useTemporaryChat?: boolean;
-};
-
-let socketConnectionStatus: {
-  status: "pending" | "connected" | "failed" | "disconnected";
-  errorMessage?: string;
-} = {
+let socketConnectionStatus: ConnectionStatus = {
   status: "disconnected",
   errorMessage: undefined,
 };
@@ -70,8 +51,8 @@ const getRoomId = () => {
 const getApiBaseUrl = async (): Promise<string> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["apiBaseUrl"], (result) => {
-      const stored = result.apiBaseUrl as string;
-      resolve(stored ? stored : DEFAULT_API_BASE_URL);
+      const stored = result.apiBaseUrl as string | undefined;
+      resolve((stored && normalizeBaseUrl(stored)) || DEFAULT_API_BASE_URL);
     });
   });
 };
@@ -79,7 +60,8 @@ const getApiBaseUrl = async (): Promise<string> => {
 const getProvider = async (): Promise<Provider> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["provider"], (result) => {
-      resolve((result.provider as Provider) || "chatgpt");
+      const provider = result.provider as Provider;
+      resolve(provider in PROVIDERS ? provider : "chatgpt");
     });
   });
 };
@@ -108,6 +90,11 @@ const getConnectUrl = async () => {
 getRoomId();
 
 let tabId: undefined | number;
+
+// The next request then opens a tab for the current provider.
+const forgetChatTab = () => {
+  tabId = undefined;
+};
 let socket: Socket | undefined;
 
 const broadcastConnectionStatus = () => {
@@ -256,7 +243,12 @@ chrome.runtime.onMessage.addListener(
       const roomId = await getRoomId();
       socket?.emit("clientResponse", { roomId, message: msg.content });
     } else if (msg.type === "set_settings") {
-      chrome.storage.local.set({ settings: msg.content }, function () {});
+      // Merge: each control on the settings page saves only its own value.
+      chrome.storage.local.get("settings", (result) => {
+        chrome.storage.local.set({
+          settings: { ...(result.settings ?? {}), ...(msg.content as SettingsSchema) },
+        });
+      });
     } else if (msg.type === "get_settings") {
       if (tabId) {
         chrome.storage.local.get("settings", function (result) {
@@ -292,6 +284,7 @@ chrome.runtime.onMessage.addListener(
       });
     } else if (msg.type === "set_provider") {
       const provider = msg.content as Provider;
+      if (provider !== (await getProvider())) forgetChatTab();
       chrome.storage.local.set({ provider }, () => {
         if (tabId) {
           chrome.tabs.sendMessage(tabId, {

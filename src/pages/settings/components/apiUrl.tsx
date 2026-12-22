@@ -1,130 +1,145 @@
-import React, { useEffect, useState } from 'react';
-import { Copy, Check, ExternalLink, Info, ExternalLinkIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import { languageIcons } from '@assets/icons';
+import { saveSettings, useApiUrl, useConnection, useSettings } from './useExtensionState';
 
-export const ApiUrlSection = () => {
-  const [apiUrl, setApiUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+type Language = keyof typeof languageIcons;
 
-  const testApiUrl = apiUrl + '/test-me?message=how to use apis';
+const LANGUAGES: Record<Language, { name: string; example: (url: string) => string }> = {
+  nodejs: {
+    name: 'Node.js',
+    example: (url) => `import OpenAI from "openai";
 
-  useEffect(() => {
-    // Request initial URL
-    chrome.runtime.sendMessage({ type: 'get_connect_url' });
-    // Listen for URL updates — reflects immediately when custom URL is saved
-    const listener = (msg: any) => {
-      if (msg.type === 'set_connect_url' || msg.type === 'set_api_base_url') {
-        setApiUrl(msg.content);
-      }
-    };
-    chrome.runtime.onMessage.addListener(listener);
-    return () => chrome.runtime.onMessage.removeListener(listener);
-  }, []);
-  
-  const handleCopy = () => {
-    navigator.clipboard.writeText(apiUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-  
-  return (
-    <div>
-      <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm">
-        {/* Header */}
-        <div className="mb-4">
-          <h2 className="text-2xl font-semibold text-gray-900 mb-1">Your API URL</h2>
-          <p className="text-gray-600 text-sm">Use this URL to connect your application to ApiBeam</p>
-        </div>
-
-        {/* API URL with Copy Button */}
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex-1 bg-gray-50 border border-gray-300 rounded-lg px-4 py-3 font-mono text-gray-900">
-            {apiUrl}
-          </div>
-          <button
-            onClick={handleCopy}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-3 rounded-lg transition-colors"
-          >
-            {copied ? (
-              <>
-                <Check size={18} />
-                <span>Copied!</span>
-              </>
-            ) : (
-              <>
-                <Copy size={18} />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
-        </div>
-
-         {/* Header */}
-        <div className="mb-4">
-          <p className="text-gray-600 text-sm">Test it now</p>
-        </div>
-
-        {/* API URL with Copy Button */}
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex-1 bg-gray-50 border border-gray-300 rounded-lg px-4 py-3 font-mono text-gray-900">
-            {testApiUrl}
-          </div>
-          <button
-            onClick={() => {
-              window.open(testApiUrl, "_blank");
-            }}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-3 rounded-lg transition-colors"
-          >
-           <ExternalLinkIcon />
-          </button>
-        </div>
-
-        
-
-        {/* Instructions */}
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
-          <div className="flex items-start gap-3">
-            <Info className="text-blue-600 flex-shrink-0 mt-0.5" size={20} />
-            <div>
-              <h3 className="font-medium text-gray-900 mb-2">How to Use</h3>
-              <ol className="text-sm text-gray-700 space-y-1 list-decimal list-inside">
-                <li>Copy the API URL above</li>
-                <li>Paste it as the <code className="bg-white px-2 py-0.5 rounded text-blue-600 font-mono text-xs">base_url</code> parameter in your OpenAI client configuration</li>
-                <li>Make sure your Chrome extension is running</li>
-                <li>Start making requests!</li>
-              </ol>
-            </div>
-          </div>
-        </div>
-
-        {/* Code Example */}
-        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-4">
-          <h3 className="font-medium text-gray-900 mb-2 text-sm">Example Configuration</h3>
-          <pre className="bg-white border border-gray-200 rounded p-3 overflow-x-auto">
-            <code className="text-sm text-gray-800">
-{`from openai import OpenAI
+const client = new OpenAI({
+  baseURL: "${url}",
+  apiKey: "not-needed",
+});`,
+  },
+  python: {
+    name: 'Python',
+    example: (url) => `from openai import OpenAI
 
 client = OpenAI(
-    base_url="${apiUrl}",
-    api_key="not-needed"
-)`}
-            </code>
-          </pre>
-        </div>
+    base_url="${url}",
+    api_key="not-needed",
+)`,
+  },
+  go: {
+    name: 'Go',
+    example: (url) => `client := openai.NewClient(
+    option.WithBaseURL("${url}"),
+    option.WithAPIKey("not-needed"),
+)`,
+  },
+  ruby: {
+    name: 'Ruby',
+    example: (url) => `require "openai"
 
-        {/* Documentation Link */}
-        <div className="flex items-center justify-between pt-4 border-t border-gray-200">
-          <p className="text-sm text-gray-600">Need more help with configuration?</p>
-          <a
-            href="https://github.com/openai/openai-python?tab=readme-ov-file#configuring-the-http-client"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium text-sm transition-colors"
-          >
-            View Documentation
-            <ExternalLink size={16} />
-          </a>
-        </div>
+client = OpenAI::Client.new(
+  base_url: "${url}",
+  api_key: "not-needed"
+)`,
+  },
+  php: {
+    name: 'PHP',
+    example: (url) => `$client = OpenAI::factory()
+    ->withBaseUri('${url}')
+    ->withApiKey('not-needed')
+    ->make();`,
+  },
+};
+
+const CopyButton = ({ text, label }: { text: string; label: string }) => {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      disabled={!text}
+      onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm font-medium transition-colors hover:bg-panel"
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+      <span aria-live="polite">{copied ? 'Copied' : label}</span>
+    </button>
+  );
+};
+
+export const ApiUrlSection = () => {
+  const { apiUrl } = useApiUrl();
+  const { status } = useConnection();
+  const { language } = useSettings();
+  const example = LANGUAGES[language as Language]?.example(apiUrl);
+
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">Your API address</h2>
+      <p className="mt-1 text-sm text-muted">
+        Use it as the base URL in any OpenAI-compatible library. Anyone who has it can use your chat
+        account, so keep it private.
+      </p>
+
+      <div className="mt-4 flex items-center gap-3 rounded-lg border border-line py-2 pr-2 pl-4">
+        <code className="min-w-0 flex-1 font-mono text-sm break-all">{apiUrl}</code>
+        <CopyButton text={apiUrl} label="Copy" />
       </div>
-    </div>
+
+      <div className="mt-3 text-sm">
+        {status === 'connected' ? (
+          <a
+            href={`${apiUrl}/test-me?message=${encodeURIComponent('how to use apis')}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-beam-deep underline underline-offset-4"
+          >
+            Send a test request <ArrowUpRight size={15} />
+          </a>
+        ) : (
+          <span className="text-muted">Connect first, then you can send a test request from here.</span>
+        )}
+      </div>
+
+      <fieldset className="mt-8 min-w-0">
+        <legend className="text-sm font-semibold">Your language</legend>
+        <p className="mt-1 text-sm text-muted">
+          Replies are shaped to match what this language’s library expects.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(Object.keys(LANGUAGES) as Language[]).map((id) => (
+            <label
+              key={id}
+              className="flex h-10 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium transition-colors hover:border-neutral-400 has-checked:border-beam has-checked:bg-beam-soft has-checked:ring-1 has-checked:ring-beam"
+            >
+              <input
+                type="radio"
+                name="language"
+                value={id}
+                checked={language === id}
+                onChange={() => saveSettings({ language: id })}
+                className="sr-only"
+              />
+              <img src={languageIcons[id]} alt="" className="size-5" />
+              {LANGUAGES[id].name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {example && (
+        <div className="mt-4 rounded-lg bg-panel">
+          <div className="flex items-center justify-between pt-2 pr-2 pl-4">
+            <span className="text-sm text-muted">Client setup</span>
+            <CopyButton text={example} label="Copy code" />
+          </div>
+          <pre className="overflow-x-auto px-4 pt-2 pb-4 font-mono text-[13px] leading-6">{example}</pre>
+        </div>
+      )}
+    </section>
   );
 };
