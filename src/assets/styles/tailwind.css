@@ -1,11 +1,34 @@
 @import "tailwindcss";
 
 @theme {
-    --animate-spin-slow: spin 20s linear infinite;
+    /* From the ApiBeam logo. "deep" is dark enough for text on white. */
+    --color-beam: #f47c30;
+    --color-beam-deep: #b4490a;
+    --color-beam-soft: #fff1e6;
+    --color-ink: #232323;
+    --color-muted: #666;
+    --color-line: #e2e2e0;
+    --color-panel: #f6f6f5;
 
-    @keyframes spin {
-        to {
-            transform: rotate(360deg);
-        }
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+}
+
+@layer base {
+    body {
+        color: var(--color-ink);
+        background: #fff;
+    }
+
+    button:not(:disabled),
+    label:has(input),
+    select {
+        cursor: pointer;
+    }
+
+    :focus-visible,
+    label:has(input:focus-visible) {
+        outline: 2px solid var(--color-beam-deep);
+        outline-offset: 2px;
     }
 }
