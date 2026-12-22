@@ -1,11 +1,18 @@
 (function () {
   const originalFetch = window.fetch;
 
+  // Logged-out replies by message id. Kept across requests because a dropped
+  // reply is resumed in a second request that may only append the rest.
+  const sourceMessages = new Map<string, { markdown: string; widget: any }>();
+  const sentMessages = new Set<string>();
+
   window.fetch = async function (...args) {
     const response = await originalFetch(...args);
 
     const contentType = response.headers.get("content-type") || "";
-    if (!contentType.includes("text/event-stream")) {
+    // The logged-out site streams one JSON record per line instead of SSE.
+    const isConversationSource = contentType.includes("conversation-source+ndjson");
+    if (!isConversationSource && !contentType.includes("text/event-stream")) {
       return response;
     }
 
@@ -293,6 +300,109 @@
       return null;
     }
 
+    // Records look like:
+    //   {version:2, type:"content", messageId, mode:"replace"|"append", markdown,
+    //    status:"streaming"|"complete"|"retracted", dil?:{fallbackMarkdown?, ...}}
+    //    markdown is empty when ChatGPT draws the answer as a widget (dil)
+    //   {version:2, type:"control", detail:{kind:"message-stream-complete"}}
+    //   {version:2, type:"end"}
+    // For widget answers: read the finished message off the page by its id.
+    async function readRenderedMessage(id: string, timeout = 10000): Promise<string> {
+      const start = Date.now();
+      let previous = "";
+      while (Date.now() - start < timeout) {
+        const message = document.getElementById(id);
+        if (message?.hasAttribute("data-message-complete")) {
+          const body = message.querySelector<HTMLElement>("[data-assistant-markdown]");
+          const bodyText = body?.innerText.trim() ?? "";
+          // Outside the body there are button labels, so only trust JSON there.
+          const text = bodyText || (extractBalancedJson(message.innerText) ?? "");
+          if (text && text === previous) return text; // stopped changing
+          previous = text;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return "";
+    }
+
+    async function readConversationSource() {
+      if (!reader) return;
+      const statuses = new Map<string, string>(); // messages seen in this request
+      const recordCounts: Record<string, number> = {};
+      const contentFields = new Set<string>();
+      let finished = false;
+      let readError = "";
+
+      const handleLine = (line: string) => {
+        if (!line.trim()) return;
+        const record = JSON.parse(line);
+        const kind = record.type === "control" ? `control:${record.detail?.kind}` : record.type;
+        recordCounts[kind] = (recordCounts[kind] ?? 0) + 1;
+
+        if (kind === "end" || kind === "control:message-stream-complete") {
+          finished = true;
+        } else if (kind === "content" && typeof record.markdown === "string") {
+          const id = record.messageId;
+          const previous = sourceMessages.get(id);
+          sourceMessages.set(id, {
+            markdown: (record.mode === "append" ? previous?.markdown ?? "" : "") + record.markdown,
+            widget: record.dil === undefined ? previous?.widget : record.dil,
+          });
+          statuses.set(id, record.status);
+          Object.keys(record).forEach((key) => contentFields.add(key));
+        }
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = done ? "" : (lines.pop() as string);
+          lines.forEach(handleLine);
+          if (done) break;
+        }
+      } catch (err) {
+        // The page may drop the connection once it has the whole reply.
+        readError = String(err);
+      }
+
+      const ids = [...statuses.keys()].filter((key) => statuses.get(key) !== "retracted");
+      const hasAnswer = (key: string) => {
+        const message = sourceMessages.get(key);
+        return Boolean(message?.markdown.trim() || message?.widget);
+      };
+      const id = ids.filter(hasAnswer).pop() ?? ids[ids.length - 1];
+      if (id !== undefined && sentMessages.has(id)) return;
+
+      let text = "";
+      if (id !== undefined && (finished || statuses.get(id) === "complete")) {
+        const message = sourceMessages.get(id);
+        text = message?.markdown.trim() ? message.markdown : message?.widget?.fallbackMarkdown ?? "";
+        if (!text.trim()) text = await readRenderedMessage(id);
+      }
+
+      if (id === undefined || !text.trim()) {
+        // Describes the reply without including any of its text.
+        const details = {
+          httpStatus: response.status,
+          records: recordCounts,
+          statuses: [...statuses.values()],
+          textLengths: [...statuses.keys()].map((key) => sourceMessages.get(key)?.markdown.length),
+          contentFields: [...contentFields],
+          widgetFields: Object.keys((id !== undefined && sourceMessages.get(id)?.widget) || {}),
+          onPage: id !== undefined && document.getElementById(id) !== null,
+          tabVisible: document.visibilityState === "visible",
+          readError,
+        };
+        console.error(`ApiBeam: ChatGPT reply was empty or cut off ${JSON.stringify(details)}`);
+        return;
+      }
+      if (sentMessages.has(id)) return;
+      sentMessages.add(id);
+      window.postMessage({ data: extractAndParseJson(text, null) ?? { text } }, "*");
+    }
+
     async function readStream() {
       while (true) {
         if (reader === undefined) return response;
@@ -397,7 +507,7 @@
 
       window.postMessage({ data: parsed }, "*");
     }
-    readStream().catch((err) => console.error('SSE read error:', err));
+    (isConversationSource ? readConversationSource() : readStream()).catch((err) => console.error('SSE read error:', err));
     return response;
   };
 })();
