@@ -75,7 +75,8 @@ export const Preferences = () => {
         <span>
           <span className="block text-sm font-semibold">Temporary chats</span>
           <span className="mt-1 block text-sm text-muted">
-            Keep API requests out of your chat history. Applies the next time ApiBeam opens a chat tab.
+            Keep API requests out of your chat history. Add <code>?temporary=true</code> or <code>false</code> to a
+            request’s URL to override this.
             {provider === 'gemini' && ' Gemini only offers this when you’re signed in.'}
           </span>
         </span>
