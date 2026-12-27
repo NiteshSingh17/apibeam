@@ -28,6 +28,13 @@ export const PROVIDERS = {
     newChat: 'https://chat.z.ai',
     temporaryChat: 'https://chat.z.ai?temporary-chat=true',
   },
+  deepseek: {
+    name: 'DeepSeek',
+    host: 'chat.deepseek.com',
+    newChat: 'https://chat.deepseek.com',
+    // Temporary chats are not supported here, so this opens a normal one.
+    temporaryChat: 'https://chat.deepseek.com',
+  },
 } as const;
 
 export type Provider = keyof typeof PROVIDERS;
