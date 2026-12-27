@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an idea or improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!CAUTION]
+        > **Do not paste your ApiBeam URL or upload a photo that shows it.**
+        > Issues are public. Anyone who sees your URL (`https://apibeam.seoziller.com/app/...`) can use your ChatGPT, Claude, Gemini, z.ai, or DeepSeek account and may see your personal information.
+        >
+        > - Replace your URL with `https://apibeam.seoziller.com/app/YOUR_ROOM_ID` in text, code, and logs.
+        > - Crop or cover the browser's address bar and the ApiBeam settings page in screenshots and videos.
+        > - Already shared it? [Get a new URL](https://github.com/NiteshSingh17/apibeam#if-your-url-was-exposed).
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like ApiBeam to do?
+      description: Tell us what you want and what you would use it for.
+    validations:
+      required: true
+  - type: checkboxes
+    id: url-removed
+    attributes:
+      label: Before you submit
+      options:
+        - label: I checked my text, code, logs, and screenshots, and none of them show my ApiBeam URL.
+          required: true

@@ -3,7 +3,17 @@
   <h1>ApiBeam</h1>
   <p><strong>Convert your ChatGPT, Claude, Gemini, z.ai, or DeepSeek account into an API</strong></p>
   <p>A Chrome/Firefox extension that bridges your ChatGPT, Claude, Gemini, z.ai, or DeepSeek account to your applications through a simple REST API</p>
+  <p><a href="https://discord.gg/h7s5eatnJ"><strong>💬 Join our Discord</strong></a></p>
 </div>
+
+---
+
+> [!CAUTION]
+> **Never share your ApiBeam URL with anyone.** It looks like `https://apibeam.seoziller.com/app/YOUR_ROOM_ID` and works like a password.
+>
+> Anyone who has it can send messages through your ChatGPT, Claude, Gemini, z.ai, or DeepSeek account and read the replies, which can expose your personal information.
+>
+> Don't post it in GitHub issues, Discord, public code, or screenshots. Check the browser's address bar and the ApiBeam settings page before you share an image. **Already shared it?** [Get a new URL](#if-your-url-was-exposed).
 
 ---
 
@@ -276,8 +286,15 @@ That's it — the extension will now route all requests through your own server.
 
 ⚠️ **What you should know**
 - Your ChatGPT session is visible in the extension
-- Keep your API URL private (treat it like an API key)
+- Keep your API URL private (treat it like a password)
 - Run the extension on a trusted computer
+
+### If Your URL Was Exposed
+
+1. Click **Disconnect** in the ApiBeam settings, so requests to the old URL stop reaching your account.
+2. Remove the extension from your browser and install it again. This creates a new URL and resets your ApiBeam settings.
+3. Update your apps to use the new URL.
+4. Delete the post or image that shows the old URL. On GitHub, also delete the old version from the edit history.
 
 ---
 
@@ -435,14 +452,14 @@ For issues, questions, or suggestions:
 1. Check existing [GitHub Issues](https://github.com/NiteshSingh17/apibeam/issues)
 2. Create a new issue with detailed information
 3. Include browser, OS, and error messages
+4. **Remove your ApiBeam URL** from text, code, logs, and screenshots before you post
 
 ---
 
 ## Group
-Welcome more discussion in Discord.
+Welcome more discussion in Discord. Please don't post your ApiBeam URL there either.
 
-[https://discord.gg/cFc5csczzS
-](https://discord.gg/n4qkvWmZb)
+[https://discord.gg/h7s5eatnJ](https://discord.gg/h7s5eatnJ)
 
 ## 🙏 Acknowledgments
 
