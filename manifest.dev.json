@@ -30,6 +30,10 @@
     {
       "resources": ["loader-zai.js"],
       "matches": ["https://chat.z.ai/*", "https://*.chat.z.ai/*"]
+    },
+    {
+      "resources": ["loader-deepseek.js"],
+      "matches": ["https://chat.deepseek.com/*"]
     }
   ]
 }

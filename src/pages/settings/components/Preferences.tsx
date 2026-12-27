@@ -78,6 +78,7 @@ export const Preferences = () => {
             Keep API requests out of your chat history. Add <code>?temporary=true</code> or <code>false</code> to a
             request’s URL to override this.
             {provider === 'gemini' && ' Gemini only offers this when you’re signed in.'}
+            {provider === 'deepseek' && ' ApiBeam doesn’t support this on DeepSeek yet.'}
           </span>
         </span>
         <input

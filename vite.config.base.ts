@@ -46,6 +46,7 @@ export default defineConfig({
         "loader-claude": resolve(__dirname, "src/pages/content/components/claude/loader.ts"),
         "loader-gemini": resolve(__dirname, "src/pages/content/components/gemini/loader.ts"),
         "loader-zai": resolve(__dirname, "src/pages/content/components/zai/loader.ts"),
+        "loader-deepseek": resolve(__dirname, "src/pages/content/components/deepseek/loader.ts"),
         settingsHtml: resolve(__dirname, "src/pages/settings/index.html"),
       },
       output: {
