@@ -1,39 +1,17 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 
-// Default API base URL; can be overridden via chrome.storage "apiBaseUrl"
-export const DEFAULT_API_BASE_URL = "https://apibeam.bitsmall.in/";
-const chatgptBaseUrl = "https://chatgpt.com";
-const claudeBaseUrl = "https://claude.ai/new";
-const zaiBaseUrl = "https://chat.z.ai";
-const deepseekBaseUrl = "https://chat.deepseek.com";
+import {
+  DEFAULT_API_BASE_URL,
+  PROVIDERS,
+  normalizeBaseUrl,
+} from "../shared/providers";
+import type { ConnectionStatus, Provider, SettingsSchema } from "../shared/providers";
 
-// Helper function to build provider URL with query params for temporary chat
-const buildProviderUrl = (provider: Provider, useTemporaryChat: boolean): string => {
-  if (provider === 'claude') {
-    const url = claudeBaseUrl;
-    return useTemporaryChat ? `${url}?incognito=` : url;
-  } else if (provider === 'deepseek') {
-    return deepseekBaseUrl;
-  } else {
-    const url = provider === 'zai' ? zaiBaseUrl : chatgptBaseUrl;
-    return useTemporaryChat ? `${url}?temporary-chat=true` : url;
-  }
-};
+const buildProviderUrl = (provider: Provider, useTemporaryChat: boolean): string =>
+  PROVIDERS[provider][useTemporaryChat ? "temporaryChat" : "newChat"];
 
-export type Provider = 'chatgpt' | 'claude' | 'zai' | 'deepseek';
-
-export type SettingsSchema = {
-  language: string;
-  method: string;
-  roomId: string;
-  useTemporaryChat?: boolean;
-};
-
-let socketConnectionStatus: {
-  status: "pending" | "connected" | "failed" | "disconnected";
-  errorMessage?: string;
-} = {
+let socketConnectionStatus: ConnectionStatus = {
   status: "disconnected",
   errorMessage: undefined,
 };
@@ -73,8 +51,8 @@ const getRoomId = () => {
 const getApiBaseUrl = async (): Promise<string> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["apiBaseUrl"], (result) => {
-      const stored = result.apiBaseUrl as string;
-      resolve(stored ? stored : DEFAULT_API_BASE_URL);
+      const stored = result.apiBaseUrl as string | undefined;
+      resolve((stored && normalizeBaseUrl(stored)) || DEFAULT_API_BASE_URL);
     });
   });
 };
@@ -82,15 +60,10 @@ const getApiBaseUrl = async (): Promise<string> => {
 const getProvider = async (): Promise<Provider> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["provider"], (result) => {
-      resolve((result.provider as Provider) || "chatgpt");
+      const provider = result.provider as Provider;
+      resolve(provider in PROVIDERS ? provider : "chatgpt");
     });
   });
-};
-
-const getProviderUrl = async (): Promise<string> => {
-  const provider = await getProvider();
-  const useTemporaryChat = await getUseTemporaryChat();
-  return buildProviderUrl(provider, useTemporaryChat);
 };
 
 const getUseTemporaryChat = async (): Promise<boolean> => {
@@ -110,10 +83,86 @@ const getConnectUrl = async () => {
 
 getRoomId();
 
-let tabId: undefined | number;
+// Each provider, and its temporary chat, gets its own tab.
+const chatTabs = new Map<string, Promise<number>>();
+
+// Requests each tab still has to answer, oldest first.
+type WaitingRequest = { requestId?: string; receivedAt: number };
+const waitingRequests = new Map<number, WaitingRequest[]>();
+// The server gives up on a request after this long.
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+
+const getWaitingRequests = (tabId: number) =>
+  (waitingRequests.get(tabId) ?? []).filter(
+    (request) => Date.now() - request.receivedAt < REQUEST_TIMEOUT_MS
+  );
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Returns the open tab for this key, or opens one and gives it time to load. */
+const getChatTab = (key: string, url: string): Promise<number> => {
+  const previous = chatTabs.get(key);
+  const find = async () => {
+    const tabId = await previous?.catch(() => undefined);
+    if (tabId !== undefined && (await chrome.tabs.get(tabId).then(Boolean, () => false))) {
+      return tabId;
+    }
+    const tab = await chrome.tabs.create({ url, active: true });
+    await wait(5000);
+    return tab.id as number;
+  };
+  // Saved right away, so requests that arrive together share one tab.
+  const current = find();
+  chatTabs.set(key, current);
+  return current;
+};
+
+const askTab = async (tabId: number, message: object, retries = 3): Promise<void> => {
+  try {
+    await chrome.tabs.sendMessage(tabId, message);
+  } catch (error: any) {
+    // The page's content script is not there yet, so nothing was sent.
+    if (retries > 0 && error?.message?.includes('Receiving end does not exist')) {
+      await wait(2000);
+      return askTab(tabId, message, retries - 1);
+    }
+  }
+};
+
+const handleServerMessage = async (msg: any) => {
+  const receivedAt = Date.now();
+  // Options from the request's URL win over the saved settings.
+  const requested = msg?.options ?? {};
+  const provider: Provider =
+    Object.keys(PROVIDERS).includes(requested.provider) ? requested.provider : await getProvider();
+  const useTemporaryChat: boolean = requested.temporary ?? (await getUseTemporaryChat());
+
+  const tabId = await getChatTab(
+    `${provider}:${useTemporaryChat}`,
+    buildProviderUrl(provider, useTemporaryChat)
+  );
+
+  waitingRequests.set(tabId, [
+    ...getWaitingRequests(tabId),
+    { requestId: msg?.requestId, receivedAt },
+  ]);
+  await askTab(tabId, { type: "ask_question", content: msg, useTemporaryChat });
+};
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  waitingRequests.delete(tabId);
+});
 let socket: Socket | undefined;
 
 const broadcastConnectionStatus = () => {
+  const payload = {
+    type: "get_connection_status",
+    content: socketConnectionStatus,
+  };
+  try {
+    chrome.runtime.sendMessage(payload, () => chrome.runtime.lastError);
+  } catch {
+  }
   chrome.tabs.query({}, (tabs) => {
     tabs.forEach((tab) => {
       if (tab.id) {
@@ -152,94 +201,22 @@ async function connectWS() {
 
     socket.on("disconnect", () => {
       disconnectWS();
-      console.log("[BG] Disconnected");
     });
 
     socket.on("connect_error", (err) => handleErrorOnConnect(err));
     socket.on("connect_failed", (err) => handleErrorOnConnect(err));
 
-    socket.on("serverMessage", async (msg) => {
-      console.log("serverMessage", msg);
-      const provider = await getProvider();
-      const useTemporaryChat = await getUseTemporaryChat();
-      const providerUrl = buildProviderUrl(provider, useTemporaryChat);
-      var tabCreated = false;
-      // Helper to send message with retry logic
-      const sendMessageToTabWithRetry = async (id: number, retries = 3, delay = 2000) => {
-        try {
-          const tab = await chrome.tabs.get(id);
-          console.log("[BG] Tab found:", tab.url);
-          if (tab) {
-            console.log("[BG] Sending ask_question message to tab", id, "with content:", msg);
-            chrome.tabs.sendMessage(id, {
-              type: "ask_question",
-              content: msg,
-              useTemporaryChat: useTemporaryChat,
-            }, (response) => {
-              if (chrome.runtime.lastError) {
-                if(tabCreated) return;
-                console.log("[BG] Error sending message:", chrome.runtime.lastError);
-                // Retry if content script not ready
-                if (retries > 0 && chrome.runtime.lastError.message?.includes('Receiving end does not exist')) {
-                  console.log(`[BG] Retrying in ${delay}ms... (${retries} retries left)`);
-                  setTimeout(() => {
-                    sendMessageToTabWithRetry(id, retries - 1, delay);
-                  }, delay);
-                }
-              } else {
-                console.log("[BG] Message sent successfully");
-              }
-            });
-          }
-        } catch (err) {
-          if(tabCreated) return;
-          console.log("[BG] Tab not found, creating new one. Error:", err);
-          chrome.tabs.create(
-            { url: providerUrl, active: true },
-            (newTab) => {
-              if (newTab.id) {
-                tabId = newTab.id;
-                console.log("[BG] New tab created with id:", newTab.id, "URL:", providerUrl);
-                  if(newTab.id)
-                  sendMessageToTabWithRetry(newTab.id, 3, 2000);
-              }
-            }
-          );
-        }
-      };
-
-      // Try to send to existing tab
-      if (tabId) {
-        sendMessageToTabWithRetry(tabId);
-      } else {
-        console.log("in start else")
-        tabCreated = true;
-        // No tab exists, create one
-        console.log("[BG] Creating new tab with URL:", providerUrl);
-        chrome.tabs.create(
-          { url: providerUrl, active: true },
-          (tab) => {
-            if (tab.id) {
-              tabId = tab.id;
-              console.log("[BG] New tab created with id:", tab.id, "URL:", providerUrl);
-              // Wait longer for new tab content script to load
-              setTimeout(() => {
-                if(tab.id)
-                sendMessageToTabWithRetry(tab.id, 3, 2000);
-              }, 5000);
-            }
-          }
-        );
-      }
+    socket.on("serverMessage", (msg) => {
+      handleServerMessage(msg).catch((error) =>
+        console.error("ApiBeam: could not open the chat tab", error)
+      );
     });
   } catch (e: any) {
-    console.log("Catch error ", e);
     handleErrorOnConnect(e);
   }
 }
 
 const disconnectWS = () => {
-  console.log("disconnectWS")
   socket?.disconnect();
   socket = undefined;
   socketConnectionStatus.status = "disconnected";
@@ -248,7 +225,6 @@ const disconnectWS = () => {
 };
 
 const handleErrorOnConnect = (err: any) => {
-  console.log("handleErrorOnConnect ", err);
   socketConnectionStatus.status = "disconnected";
   socketConnectionStatus.errorMessage = err.message;
   broadcastConnectionStatus();
@@ -263,22 +239,25 @@ chrome.runtime.onMessage.addListener(
   async (msg: AgentMessage, _sender, sendResponse) => {
     const tabId = _sender.tab?.id;
     if (msg.type === "question_answer") {
+      if (!tabId) return;
+      const [request, ...rest] = getWaitingRequests(tabId);
+      waitingRequests.set(tabId, rest);
+      // Not a reply to a request, such as a chat the user typed themselves.
+      if (!request) return;
       const roomId = await getRoomId();
-      console.log(
-        "[BG] question_answer received. roomId:",
+      // Older servers send no request ID and match replies by order.
+      socket?.emit("clientResponse", {
         roomId,
-        "socket connected:",
-        socket?.connected,
-        "content:",
-        JSON.stringify(msg.content)?.substring(0, 300)
-      );
-      socket?.emit("clientResponse", { roomId, message: msg.content });
-      console.log(
-        "[BG] clientResponse emitted:",
-        JSON.stringify({ roomId, message: msg.content })?.substring(0, 300)
-      );
+        requestId: request.requestId,
+        message: msg.content,
+      });
     } else if (msg.type === "set_settings") {
-      chrome.storage.local.set({ settings: msg.content }, function () {});
+      // Merge: each control on the settings page saves only its own value.
+      chrome.storage.local.get("settings", (result) => {
+        chrome.storage.local.set({
+          settings: { ...(result.settings ?? {}), ...(msg.content as SettingsSchema) },
+        });
+      });
     } else if (msg.type === "get_settings") {
       if (tabId) {
         chrome.storage.local.get("settings", function (result) {
@@ -302,7 +281,6 @@ chrome.runtime.onMessage.addListener(
       // Store new API base URL
       const newUrl = msg.content as string;
       chrome.storage.local.set({ apiBaseUrl: newUrl }, async () => {
-        console.log("API base URL updated to", newUrl);
         // Broadcast updated connect URL back to the settings tab so the UI updates instantly
         if (tabId) {
           disconnectWS();
@@ -316,7 +294,6 @@ chrome.runtime.onMessage.addListener(
     } else if (msg.type === "set_provider") {
       const provider = msg.content as Provider;
       chrome.storage.local.set({ provider }, () => {
-        console.log("Provider set to", provider);
         if (tabId) {
           chrome.tabs.sendMessage(tabId, {
             type: "set_provider",
