@@ -1,6 +1,9 @@
 // Shared by the background worker, settings page and popup. Keep it free of
 // side effects: importing the background script runs a second copy of it.
 export const DEFAULT_API_BASE_URL = 'https://apibeam.seoziller.com/';
+// Our own servers, now and before. Older versions saved these as if the user had
+// picked them, so a saved one is ignored. Add the old host when the default changes.
+const OFFICIAL_HOSTS = ['apibeam.seoziller.com', 'apibeam.bitsmall.in'];
 
 export const PROVIDERS = {
   chatgpt: {
@@ -60,4 +63,10 @@ export const normalizeBaseUrl = (value: string): string | null => {
   } catch {
     return null;
   }
+};
+
+/** Returns the user's own server when they saved one, or else the default. */
+export const resolveBaseUrl = (saved?: string): string => {
+  const url = saved && normalizeBaseUrl(saved);
+  return url && !OFFICIAL_HOSTS.includes(new URL(url).host) ? url : DEFAULT_API_BASE_URL;
 };

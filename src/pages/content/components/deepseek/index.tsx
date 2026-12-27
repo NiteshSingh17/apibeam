@@ -1,20 +1,24 @@
 import { useCallback, useEffect } from 'react';
 import { useMessageHandler } from '../../shared/useMessageHandler';
-import { waitForElement } from '../../shared/utils';
+import { getSiteConfig } from '../../shared/siteConfig';
+import { findElement, waitForElement } from '../../shared/utils';
 
-const INPUT_SELECTOR = ['textarea[placeholder*="deepseek" i]', 'textarea.ds-scroll-area'].join(', ');
-
-const SEND_BUTTON_SELECTOR = [
-  'div[role="button"].ds-button--primary.ds-button--circle',
-  'button.ds-button--primary',
-].join(', ');
+const BUILT_IN = {
+  selectors: {
+    input: ['textarea[placeholder*="deepseek" i]', 'textarea.ds-scroll-area'],
+    sendButton: [
+      'div[role="button"].ds-button--primary.ds-button--circle',
+      'button.ds-button--primary',
+    ],
+  },
+};
 
 // The send button stays disabled until the page has registered the text.
-const waitForSendButton = (timeout = 5000): Promise<HTMLElement | null> =>
+const waitForSendButton = (selectors: string[], timeout = 5000): Promise<HTMLElement | null> =>
   new Promise((resolve) => {
     const start = Date.now();
     const check = () => {
-      const button = document.querySelector<HTMLElement>(SEND_BUTTON_SELECTOR);
+      const button = findElement(selectors);
       const disabled =
         button?.classList.contains('ds-button--disabled') ||
         button?.getAttribute('aria-disabled') === 'true' ||
@@ -29,7 +33,8 @@ const waitForSendButton = (timeout = 5000): Promise<HTMLElement | null> =>
 export const DeepSeek = () => {
   const sendToChat = useCallback(
     async (content: { route: string; body: object }, prompt: string) => {
-      const editor = (await waitForElement(INPUT_SELECTOR)) as HTMLTextAreaElement | null;
+      const { selectors } = await getSiteConfig('deepseek', BUILT_IN);
+      const editor = (await waitForElement(selectors.input)) as HTMLTextAreaElement | null;
       if (!editor) {
         console.error('[ApiBeam DeepSeek] Could not find the DeepSeek input');
         return;
@@ -51,7 +56,7 @@ export const DeepSeek = () => {
       }
       editor.dispatchEvent(new Event('input', { bubbles: true }));
 
-      const sendButton = await waitForSendButton();
+      const sendButton = await waitForSendButton(selectors.sendButton);
       if (!sendButton) {
         console.error('[ApiBeam DeepSeek] Send button is missing or still disabled');
         return;

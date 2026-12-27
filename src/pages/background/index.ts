@@ -4,7 +4,7 @@ import type { Socket } from "socket.io-client";
 import {
   DEFAULT_API_BASE_URL,
   PROVIDERS,
-  normalizeBaseUrl,
+  resolveBaseUrl,
 } from "../shared/providers";
 import type { ConnectionStatus, Provider, SettingsSchema } from "../shared/providers";
 
@@ -51,8 +51,7 @@ const getRoomId = () => {
 const getApiBaseUrl = async (): Promise<string> => {
   return new Promise((resolve) => {
     chrome.storage.local.get(["apiBaseUrl"], (result) => {
-      const stored = result.apiBaseUrl as string | undefined;
-      resolve((stored && normalizeBaseUrl(stored)) || DEFAULT_API_BASE_URL);
+      resolve(resolveBaseUrl(result.apiBaseUrl as string | undefined));
     });
   });
 };
@@ -184,6 +183,8 @@ async function connectWS() {
     socketConnectionStatus.errorMessage = "";
     socketConnectionStatus.status = "pending";
     broadcastConnectionStatus();
+    // Selectors from the last server may not suit this one; it sends its own.
+    await chrome.storage.local.remove("providerConfig");
     socket = io(await getApiBaseUrl(), {
       transports: ["websocket"], // IMPORTANT for stability
       reconnection: true,
@@ -205,6 +206,11 @@ async function connectWS() {
 
     socket.on("connect_error", (err) => handleErrorOnConnect(err));
     socket.on("connect_failed", (err) => handleErrorOnConnect(err));
+
+    // Where to find things on each provider's page, for the content scripts.
+    socket.on("providerConfig", (providerConfig) => {
+      chrome.storage.local.set({ providerConfig });
+    });
 
     socket.on("serverMessage", (msg) => {
       handleServerMessage(msg).catch((error) =>
@@ -278,19 +284,19 @@ chrome.runtime.onMessage.addListener(
         });
       }
     } else if (msg.type === "set_api_base_url") {
-      // Store new API base URL
-      const newUrl = msg.content as string;
-      chrome.storage.local.set({ apiBaseUrl: newUrl }, async () => {
-        // Broadcast updated connect URL back to the settings tab so the UI updates instantly
-        if (tabId) {
-          disconnectWS();
-          const updatedConnectUrl = await getConnectUrl();
-          chrome.tabs.sendMessage(tabId, {
-            type: "set_connect_url",
-            content: updatedConnectUrl,
-          });
-        }
-      });
+      const newUrl = resolveBaseUrl(msg.content as string);
+      // Save only the user's own server, so everyone else follows the default.
+      if (newUrl === DEFAULT_API_BASE_URL) await chrome.storage.local.remove("apiBaseUrl");
+      else await chrome.storage.local.set({ apiBaseUrl: newUrl });
+      // Broadcast updated connect URL back to the settings tab so the UI updates instantly
+      if (tabId) {
+        disconnectWS();
+        const updatedConnectUrl = await getConnectUrl();
+        chrome.tabs.sendMessage(tabId, {
+          type: "set_connect_url",
+          content: updatedConnectUrl,
+        });
+      }
     } else if (msg.type === "set_provider") {
       const provider = msg.content as Provider;
       chrome.storage.local.set({ provider }, () => {

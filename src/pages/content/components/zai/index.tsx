@@ -1,12 +1,20 @@
 import { useCallback, useEffect } from 'react';
 import { useMessageHandler } from '../../shared/useMessageHandler';
-import { waitForElement } from '../../shared/utils';
+import { getSiteConfig } from '../../shared/siteConfig';
+import { findElement, waitForElement } from '../../shared/utils';
 
+const BUILT_IN = {
+  selectors: {
+    input: ['#chat-input'],
+    sendButton: ['#send-message-button', 'button[type="submit"]'],
+  },
+};
 
 export const Zai = () => {
   const sendToChat = useCallback(
     async (content: { route: string; body: object }, prompt: string) => {
-      const editor = await waitForElement('#chat-input') as HTMLTextAreaElement;
+      const { selectors } = await getSiteConfig('zai', BUILT_IN);
+      const editor = await waitForElement(selectors.input) as HTMLTextAreaElement;
 
       if (!editor) {
         console.error('[ApiBeam z.ai] Could not find z.ai input textarea');
@@ -30,9 +38,7 @@ export const Zai = () => {
       editor.dispatchEvent(new Event('input', { bubbles: true }));
 
       window.setTimeout(async () => {
-        const sendBtn =
-          (document.querySelector('#send-message-button') as HTMLButtonElement) ??
-          (document.querySelector('button[type="submit"]') as HTMLButtonElement);
+        const sendBtn = findElement<HTMLButtonElement>(selectors.sendButton);
         if (sendBtn && !sendBtn.disabled) {
           sendBtn.click();
         }

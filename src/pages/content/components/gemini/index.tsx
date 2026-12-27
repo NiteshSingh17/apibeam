@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useMessageHandler } from '../../shared/useMessageHandler';
-import { waitForElement } from '../../shared/utils';
+import { getSiteConfig } from '../../shared/siteConfig';
+import { findElement, waitForElement } from '../../shared/utils';
 
-// Google shows people one of two page designs; the older one comes first.
-const INPUT_SELECTOR = [
-  'rich-textarea .ql-editor[contenteditable="true"]',
-  '[data-test-id="prompt-input"][contenteditable="true"]',
-].join(', ');
-// In the older design the same button carries "stop" while Gemini answers.
-const SEND_BUTTON_SELECTOR = ['.send-button:not(.stop)', 'button[data-test-id="send-button"]'].join(', ');
-const TEMPORARY_CHAT_SELECTOR = '[data-test-id="temp-chat-button"]';
+const BUILT_IN = {
+  selectors: {
+    // Google shows people one of two page designs; the older one comes first.
+    input: [
+      'rich-textarea .ql-editor[contenteditable="true"]',
+      '[data-test-id="prompt-input"][contenteditable="true"]',
+    ],
+    // In the older design the same button carries "stop" while Gemini answers.
+    sendButton: ['.send-button:not(.stop)', 'button[data-test-id="send-button"]'],
+    temporaryChatButton: ['[data-test-id="temp-chat-button"]'],
+  },
+};
 
 const insertText = (editor: HTMLElement, text: string) => {
   editor.focus();
@@ -20,11 +25,11 @@ const insertText = (editor: HTMLElement, text: string) => {
   editor.dispatchEvent(new Event('input', { bubbles: true }));
 };
 
-const waitForSendButton = (timeout = 5000): Promise<HTMLElement | null> =>
+const waitForSendButton = (selectors: string[], timeout = 5000): Promise<HTMLElement | null> =>
   new Promise((resolve) => {
     const start = Date.now();
     const check = () => {
-      const host = document.querySelector<HTMLElement>(SEND_BUTTON_SELECTOR);
+      const host = findElement(selectors);
       // Newer layouts wrap the real button in <gem-icon-button>.
       const button = host?.querySelector<HTMLButtonElement>('button') ?? host;
       const disabled = [host, button].some(
@@ -42,13 +47,14 @@ export const Gemini = () => {
 
   const sendToChat = useCallback(
     async (content: { route: string; body: object }, prompt: string, useTemporaryChat?: boolean) => {
-      if (!(await waitForElement(INPUT_SELECTOR))) {
+      const { selectors } = await getSiteConfig('gemini', BUILT_IN);
+      if (!(await waitForElement(selectors.input))) {
         console.error('[ApiBeam Gemini] Could not find the Gemini input');
         return;
       }
 
       if (useTemporaryChat && !openedTemporaryChat.current) {
-        const toggle = (await waitForElement(TEMPORARY_CHAT_SELECTOR, 3000)) as HTMLElement | null;
+        const toggle = (await waitForElement(selectors.temporaryChatButton, 3000)) as HTMLElement | null;
         if (toggle) {
           toggle.click();
           openedTemporaryChat.current = true;
@@ -59,14 +65,14 @@ export const Gemini = () => {
       }
 
       // Opening a temporary chat can replace the editor, so look it up again.
-      const editor = (await waitForElement(INPUT_SELECTOR)) as HTMLElement | null;
+      const editor = (await waitForElement(selectors.input)) as HTMLElement | null;
       if (!editor) return;
       insertText(
         editor,
         `${prompt ? prompt + '\n' : ''}Route: ${content.route}\nPayload: ${JSON.stringify(content.body)}`
       );
 
-      const sendButton = await waitForSendButton();
+      const sendButton = await waitForSendButton(selectors.sendButton);
       if (!sendButton) {
         console.error('[ApiBeam Gemini] Send button is missing or still disabled');
         return;

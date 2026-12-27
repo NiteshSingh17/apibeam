@@ -1,9 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  DEFAULT_API_BASE_URL,
-  PROVIDERS,
-  normalizeBaseUrl,
-} from '@src/pages/shared/providers';
+import { PROVIDERS, resolveBaseUrl } from '@src/pages/shared/providers';
 import type { ConnectionStatus, Provider, SettingsSchema } from '@src/pages/shared/providers';
 
 /** Follows one chrome.storage.local value, whichever page changes it. */
@@ -30,9 +26,8 @@ export const useProvider = (): Provider => {
 export const useSettings = () => useStored<SettingsSchema>('settings') ?? {};
 
 export const useApiUrl = () => {
-  const stored = useStored<string>('apiBaseUrl');
+  const baseUrl = resolveBaseUrl(useStored<string>('apiBaseUrl'));
   const roomId = useStored<string>('roomId');
-  const baseUrl = (stored && normalizeBaseUrl(stored)) || DEFAULT_API_BASE_URL;
   return { baseUrl, apiUrl: roomId ? `${baseUrl}app/${roomId}` : '' };
 };
 

@@ -147,7 +147,7 @@ Response travels back through the same chain
 
 1. Click the ApiBeam extension icon
 2. Click **Settings**
-3. Your unique API URL will be displayed (e.g., `https://apibeam.bitsmall.in/app/abc123def456`)
+3. Your unique API URL will be displayed (e.g., `https://apibeam.seoziller.com/app/abc123def456`)
 
 ### Configuration
 
@@ -163,8 +163,8 @@ Add these to the URL to override your settings for one request:
 
 | Option | Values |
 |---|---|
-| `provider` | `chatgpt`, `claude`, `gemini`, `zai` |
-| `model` | A model name. Without `provider`, its name picks one: `gpt-…`, `claude-…`, `gemini-…`, `glm-…` |
+| `provider` | `chatgpt`, `claude`, `gemini`, `zai`, `deepseek` |
+| `model` | A model name. Without `provider`, its name picks one: `gpt-…`, `claude-…`, `gemini-…`, `glm-…`, `deepseek-…` |
 | `temporary` | `true` or `false`, to use a temporary chat or not |
 
 ```
@@ -187,7 +187,7 @@ https://YOUR_SERVER/app/YOUR_ROOM_ID?provider=gemini&temporary=true
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://apibeam.bitsmall.in/app/YOUR_ROOM_ID",
+    base_url="https://apibeam.seoziller.com/app/YOUR_ROOM_ID",
     api_key="not-needed"
 )
 
@@ -207,7 +207,7 @@ print(response.choices[0].message.content)
 import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://apibeam.bitsmall.in/app/YOUR_ROOM_ID",
+  baseURL: "https://apibeam.seoziller.com/app/YOUR_ROOM_ID",
   apiKey: "not-needed"
 });
 
@@ -247,7 +247,7 @@ Settings are stored locally using Chrome's storage API:
 
 ## 🖥️ Self-Hosting the Backend
 
-By default ApiBeam uses the hosted server at `apibeam.bitsmall.in`. If you want full control, you can run your own backend:
+By default ApiBeam uses the hosted server at `apibeam.seoziller.com`. If you want full control, you can run your own backend:
 
 1. Clone and start the server:
 
