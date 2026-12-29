@@ -1,6 +1,6 @@
 {
   "name": "api-beam",
-  "version": "1.4.15",
+  "version": "1.4.16",
   "description": "Convert your ChatGPT, Claude, Gemini, Z.ai or DeepSeek account into an API.",
   "license": "MIT",
   "repository": {
