@@ -6,28 +6,102 @@
   const sourceMessages = new Map<string, { markdown: string; widget: any }>();
   const sentMessages = new Set<string>();
 
-  window.fetch = async function (...args) {
-    const response = await originalFetch(...args);
+  // The question this page asked last, and the chat it belongs to once known.
+  let waiting = false;
+  let conversationId: string | null = null;
 
-    const contentType = response.headers.get("content-type") || "";
-    // The logged-out site streams one JSON record per line instead of SSE.
-    const isConversationSource = contentType.includes("conversation-source+ndjson");
-    if (!isConversationSource && !contentType.includes("text/event-stream")) {
-      return response;
+  function startQuestion(chatId: string | null = null): void {
+    waiting = true;
+    conversationId = chatId;
+  }
+
+  function extractAndParseJson(str: string, fallback = null) {
+    if (typeof str !== "string") return fallback;
+
+    const cleaned = str.trim();
+    let json: string | null = null;
+
+    if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
+      try {
+        const unwrapped = JSON.parse(cleaned);
+        if (typeof unwrapped === "string") json = unwrapped;
+      } catch (err) {
+        // Not a wrapped JSON string; fall through.
+      }
     }
 
-    // Clone the response so page continues to work
-    const clone = response.clone();
-    const reader = clone.body?.getReader();
-    const decoder = new TextDecoder("utf-8");
+    if (json === null && cleaned.startsWith("{")) {
+      try {
+        const unwrapped = JSON.parse('"' + cleaned + '"');
+        if (typeof unwrapped === "string") json = unwrapped;
+      } catch (err) {
+        // Not a fully escaped payload; fall through.
+      }
+    }
 
-    let buffer = "";
+    if (json === null) {
+      json = extractBalancedJson(cleaned);
+    }
+
+    if (json === null) return fallback;
+
+    try {
+      return JSON.parse(json);
+    } catch (e) {
+      console.error('Failed to parse JSON:', e);
+      return fallback;
+    }
+  }
+
+  function extractBalancedJson(str: string): string | null {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let lastStart = -1;
+    let lastEnd = -1;
+
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        if (depth === 0) lastStart = i;
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) lastEnd = i;
+      }
+    }
+
+    if (lastStart >= 0 && lastEnd > lastStart) {
+      return str.slice(lastStart, lastEnd + 1);
+    }
+    return null;
+  }
+
+  /** Puts one answer back together from the events ChatGPT streams it in. */
+  function createReply() {
     let fullAssistantMessage = "";
     let doc: any = null;
     let lastContentPath: string | null = null;
 
     let responseText = "";
     let completedResponse: any = null;
+    let handedOff = false; // the rest comes on another stream
+    let paused = false; // the stream closed before the answer was complete
+    let finished = false;
 
     function getByPath(obj: any, path: string): any {
       const keys = String(path)
@@ -156,6 +230,8 @@
         typeof obj.response === "object"
       ) {
         completedResponse = obj.response;
+      } else if (type === "response.created") {
+        responseText = ""; // the answer is sent again from the start
       }
     }
 
@@ -224,81 +300,292 @@
       return texts.join("");
     }
 
-    function extractAndParseJson(str: string, fallback = null) {
-      if (typeof str !== "string") return fallback;
-
-      const cleaned = str.trim();
-      let json: string | null = null;
-
-      if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
-        try {
-          const unwrapped = JSON.parse(cleaned);
-          if (typeof unwrapped === "string") json = unwrapped;
-        } catch (err) {
-          // Not a wrapped JSON string; fall through.
-        }
-      }
-
-      if (json === null && cleaned.startsWith("{")) {
-        try {
-          const unwrapped = JSON.parse('"' + cleaned + '"');
-          if (typeof unwrapped === "string") json = unwrapped;
-        } catch (err) {
-          // Not a fully escaped payload; fall through.
-        }
-      }
-
-      if (json === null) {
-        json = extractBalancedJson(cleaned);
-      }
-
-      if (json === null) return fallback;
-
-      try {
-        return JSON.parse(json);
-      } catch (e) {
-        console.error('Failed to parse JSON:', e);
-        return fallback;
+    /** Takes one or more whole SSE events, and sends the answer at its end. */
+    function read(text: string): void {
+      for (const event of text.split(/\r?\n\r?\n/)) {
+        // After a handoff, the end of this stream is not the end of the answer.
+        if (event.trim() && handleEvent(event) && !handedOff) finish();
       }
     }
 
-    function extractBalancedJson(str: string): string | null {
-      let depth = 0;
-      let inString = false;
-      let escaped = false;
-      let lastStart = -1;
-      let lastEnd = -1;
+    /** Takes one SSE event. Returns whether it ends the stream. */
+    function handleEvent(part: string): boolean {
+      // Split lines within this event
+      const lines = part.split(/\r?\n/);
 
-      for (let i = 0; i < str.length; i++) {
-        const ch = str[i];
+      let eventName: string | null = null;
+      let dataLines: string[] = [];
 
-        if (inString) {
-          if (escaped) {
-            escaped = false;
-          } else if (ch === "\\") {
-            escaped = true;
-          } else if (ch === '"') {
-            inString = false;
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          eventName = line.substring("event:".length).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.substring("data:".length).trim());
+        }
+      }
+
+      const dataStr = dataLines.join("\n");
+      if (dataStr === "[DONE]") return true;
+      if (!dataStr) return false;
+
+      let obj: any = null;
+      try {
+        obj = JSON.parse(dataStr);
+      } catch (err) {
+        console.error('Could not parse SSE data JSON:', dataStr, err);
+        fullAssistantMessage += dataStr;
+        return false;
+      }
+
+      const isTypedResponseEvent =
+        (eventName !== null && eventName.startsWith("response.")) ||
+        (obj && typeof obj.type === "string" && obj.type.startsWith("response."));
+
+      conversationId ??= obj?.conversation_id ?? obj?.v?.conversation_id ?? null;
+
+      if (obj?.type === "stream_handoff") {
+        handedOff = true;
+        return false;
+      }
+      if (obj?.type === "message_stream_complete") return true;
+
+      if (eventName === "delta") {
+        handedOff = false; // a replayed handoff: the answer goes on here
+        // Legacy JSON-Patch stream format (current ChatGPT web format).
+        applyDelta(obj);
+      } else if (isTypedResponseEvent) {
+        // New Responses-API typed event format (fallback).
+        handedOff = false;
+        handleResponseEvent(obj);
+        return completedResponse !== null;
+      } else if (obj && typeof obj === "object") {
+        // Other/unnamed events: grab any text-like payload just in case.
+        const partsArr = obj.message?.content?.parts;
+        if (Array.isArray(partsArr)) {
+          responseText += partsArr
+            .filter((x: any) => typeof x === "string")
+            .join("");
+        } else if (typeof obj.v === "string") {
+          fullAssistantMessage += obj.v;
+        }
+      }
+      return false;
+    }
+
+    /** Sends the answer to the extension. Call it when the stream has ended. */
+    function finish(): void {
+      if (finished) return;
+      // The stream repeats the question first; that is not an answer.
+      if (doc?.message?.author?.role === "user") return;
+
+      // The same answer can arrive both ways, but only one request is waiting.
+      const id = doc?.message?.id ?? completedResponse?.id;
+      if (id && sentMessages.has(id)) return;
+
+      let parsed: any = null;
+
+      // 1) Legacy JSON-Patch doc: extract JSON from the final assistant text.
+      if (doc && typeof doc === "object") {
+        const text = messageTextFromDoc(doc);
+        if (text && text.trim()) {
+          parsed = extractAndParseJson(text, null);
+          if (parsed === null) parsed = { text };
+        }
+      }
+
+      // 2) New Responses-API format: full envelope from response.completed.
+      if (parsed === null && completedResponse && typeof completedResponse === "object") {
+        parsed = mergeResponseText(completedResponse, responseText);
+      }
+
+      // 3) New format deltas without a terminal event: build envelope from text.
+      if (parsed === null && responseText) {
+        parsed = {
+          object: "response",
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: responseText }],
+            },
+          ],
+        };
+      }
+
+      // 4) Last-resort raw text extraction.
+      if (parsed === null) {
+        parsed = extractAndParseJson(fullAssistantMessage, null);
+      }
+
+      if (parsed === null) return;
+      if (id) sentMessages.add(id);
+      finished = true;
+      waiting = false;
+      window.postMessage({ data: parsed }, "*");
+    }
+
+    /** Call when the stream closed, or was dropped, before its end marker. */
+    function close(): void {
+      const message = doc?.message;
+      if (message?.end_turn === true && message.status === "finished_successfully") finish();
+      paused = !finished;
+    }
+
+    /** Lets another stream send the rest of this answer. */
+    function resume(): void {
+      handedOff = false;
+      paused = false;
+    }
+
+    return {
+      read,
+      finish,
+      close,
+      resume,
+      isFinished: () => finished,
+      isHandedOff: () => handedOff,
+      canResume: () => !finished && (handedOff || paused),
+    };
+  }
+
+  type Reply = ReturnType<typeof createReply>;
+
+  // The answer to the last question. When it moves to another stream, that one
+  // may send only the rest, so it has to go on with the same reply.
+  let currentReply: Reply | null = null;
+
+  const startReply = (): Reply => (currentReply = createReply());
+
+  function continueReply(): Reply {
+    if (!currentReply?.canResume()) return startReply();
+    currentReply.resume();
+    return currentReply;
+  }
+
+  // Logged-in accounts can chat over a socket of its own, /f/conversation/ws:
+  //   {type:"response", op:"send"|"resume", ...}   an answer starts or goes on
+  //   event: delta\ndata: {...}\n\n                one SSE event per message
+  //   data: [DONE]\n\n                             the stream has ended
+  let socketReply: Reply | null = null;
+
+  function handleChatSocket(data: string): void {
+    if (data.trimStart().startsWith("{")) {
+      const { type, op } = JSON.parse(data);
+      if (type !== "response") return;
+      if (op === "send") {
+        startQuestion();
+        socketReply = startReply();
+      } else {
+        socketReply?.close(); // no more comes on the old connection
+        socketReply = continueReply();
+      }
+      return;
+    }
+    socketReply?.read(data);
+  }
+
+  // Or the answer comes over the socket the site uses for all its updates:
+  //   {type:"conversation-turn-stream", payload:{type:"stream-item", turn_id,
+  //    conversation_id, stream_item_id, encoded_item:"<one SSE event>"}}
+  //   {type:"conversation-turn-stream", payload:{type:"done", turn_id}}
+  const turns = new Map<string, { reply: Reply; items: Set<string> }>();
+
+  function handleTurn(payload: any): void {
+    const turnId = payload?.turn_id;
+    if (!turnId) return;
+    // Skip answers to another chat, and ones that were already sent.
+    const chatId = payload.conversation_id;
+    if (!waiting || (chatId && conversationId && chatId !== conversationId)) {
+      turns.delete(turnId);
+      return;
+    }
+    if (payload.type === "done") {
+      const reply = turns.get(turnId)?.reply;
+      if (!reply?.isHandedOff()) reply?.finish();
+      turns.delete(turnId);
+    } else if (payload.type === "stream-item" && typeof payload.encoded_item === "string") {
+      const turn = turns.get(turnId) ?? { reply: continueReply(), items: new Set<string>() };
+      turns.set(turnId, turn);
+      // Items are sent again after a reconnect.
+      const itemId = payload.stream_item_id;
+      if (itemId && turn.items.has(itemId)) return;
+      if (itemId) turn.items.add(itemId);
+      turn.reply.read(payload.encoded_item);
+    }
+  }
+
+  // A frame can hold several messages, at different depths.
+  function findTurns(value: any): void {
+    if (!value || typeof value !== "object") return;
+    if (value.type === "conversation-turn-stream") handleTurn(value.payload);
+    else Object.values(value).forEach(findTurns);
+  }
+
+  // The page opens its socket before this script runs, so wrapping WebSocket
+  // would miss it. Look at each message when the page reads it instead.
+  const messageData = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data");
+  const seenMessages = new WeakSet<MessageEvent>();
+  if (messageData?.get) {
+    const readData = messageData.get;
+    Object.defineProperty(MessageEvent.prototype, "data", {
+      ...messageData,
+      get(this: MessageEvent) {
+        const data = readData.call(this);
+        if (
+          typeof data === "string" &&
+          this.target instanceof WebSocket &&
+          !seenMessages.has(this)
+        ) {
+          seenMessages.add(this);
+          try {
+            if (new URL(this.target.url).pathname.endsWith("/f/conversation/ws")) handleChatSocket(data);
+            else if (data.includes("conversation-turn-stream")) findTurns(JSON.parse(data));
+          } catch (err) {
+            console.error("ApiBeam: could not read a ChatGPT socket message", err);
           }
-          continue;
         }
+        return data;
+      },
+    });
+  }
 
-        if (ch === '"') {
-          inString = true;
-        } else if (ch === "{") {
-          if (depth === 0) lastStart = i;
-          depth++;
-        } else if (ch === "}") {
-          depth--;
-          if (depth === 0) lastEnd = i;
-        }
-      }
+  const readPath = (input: RequestInfo | URL): string => {
+    try {
+      return new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
+    } catch {
+      return "";
+    }
+  };
 
-      if (lastStart >= 0 && lastEnd > lastStart) {
-        return str.slice(lastStart, lastEnd + 1);
-      }
+  const readChatId = (body: unknown): string | null => {
+    try {
+      return typeof body === "string" ? JSON.parse(body).conversation_id ?? null : null;
+    } catch {
       return null;
     }
+  };
+
+  window.fetch = async function (...args) {
+    const path = readPath(args[0]);
+    const isQuestion = path.endsWith("/f/conversation") || path.endsWith("/backend-api/conversation");
+    const isResume = path.endsWith("/conversation/resume");
+    if (isQuestion) startQuestion(readChatId(args[1]?.body));
+    const response = await originalFetch(...args);
+
+    const contentType = response.headers.get("content-type") || "";
+    // The logged-out site streams one JSON record per line instead of SSE.
+    const isConversationSource = contentType.includes("conversation-source+ndjson");
+    if (!isConversationSource && !contentType.includes("text/event-stream")) {
+      return response;
+    }
+
+    // Clone the response so page continues to work
+    const clone = response.clone();
+    const reader = clone.body?.getReader();
+    const decoder = new TextDecoder("utf-8");
+
+    let buffer = "";
 
     // Records look like:
     //   {version:2, type:"content", messageId, mode:"replace"|"append", markdown,
@@ -404,108 +691,28 @@
     }
 
     async function readStream() {
-      while (true) {
-        if (reader === undefined) return response;
-        const { done, value } = await reader.read();
-        if (done) break;
+      if (!reader) return;
+      const reply = isQuestion ? startReply() : isResume ? continueReply() : createReply();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
 
-        buffer += decoder.decode(value, { stream: true });
+          buffer += decoder.decode(value, { stream: true });
 
-        // SSE events are separated by double newline
-        const parts = buffer.split(/\r?\n\r?\n/);
-        buffer = parts.pop() as string;
-
-        for (let part of parts) {
-          part = part.trim();
-          if (!part) continue;
-
-          // Split lines within this event
-          const lines = part.split(/\r?\n/);
-
-          let eventName: string | null = null;
-          let dataLines: string[] = [];
-
-          for (const line of lines) {
-            if (line.startsWith("event:")) {
-              eventName = line.substring("event:".length).trim();
-            } else if (line.startsWith("data:")) {
-              dataLines.push(line.substring("data:".length).trim());
-            }
-          }
-
-          const dataStr = dataLines.join("\n");
-          if (!dataStr || dataStr === "[DONE]") continue;
-
-          let obj: any = null;
-          try {
-            obj = JSON.parse(dataStr);
-          } catch (err) {
-            console.error('Could not parse SSE data JSON:', dataStr, err);
-            fullAssistantMessage += dataStr;
-            continue;
-          }
-
-          const isTypedResponseEvent =
-            (eventName !== null && eventName.startsWith("response.")) ||
-            (obj && typeof obj.type === "string" && obj.type.startsWith("response."));
-
-          if (eventName === "delta") {
-            // Legacy JSON-Patch stream format (current ChatGPT web format).
-            applyDelta(obj);
-          } else if (isTypedResponseEvent) {
-            // New Responses-API typed event format (fallback).
-            handleResponseEvent(obj);
-          } else if (obj && typeof obj === "object") {
-            // Other/unnamed events: grab any text-like payload just in case.
-            const partsArr = obj.message?.content?.parts;
-            if (Array.isArray(partsArr)) {
-              responseText += partsArr
-                .filter((x: any) => typeof x === "string")
-                .join("");
-            } else if (typeof obj.v === "string") {
-              fullAssistantMessage += obj.v;
-            }
-          }
+          // SSE events are separated by double newline
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() as string;
+          parts.forEach(reply.read);
         }
+        reply.read(buffer);
+      } catch (err) {
+        // The page aborts the request as soon as it has the whole answer, which
+        // ends our copy too. By then the answer has been sent.
+        if (!reply.isFinished() && !reply.isHandedOff()) console.error('SSE read error:', err);
       }
-
-      let parsed: any = null;
-
-      // 1) Legacy JSON-Patch doc: extract JSON from the final assistant text.
-      if (parsed === null && doc && typeof doc === "object") {
-        const text = messageTextFromDoc(doc);
-        if (text && text.trim()) {
-          parsed = extractAndParseJson(text, null);
-          if (parsed === null) parsed = { text };
-        }
-      }
-
-      // 2) New Responses-API format: full envelope from response.completed.
-      if (parsed === null && completedResponse && typeof completedResponse === "object") {
-        parsed = mergeResponseText(completedResponse, responseText);
-      }
-
-      // 3) New format deltas without a terminal event: build envelope from text.
-      if (parsed === null && responseText) {
-        parsed = {
-          object: "response",
-          status: "completed",
-          output: [
-            {
-              type: "message",
-              role: "assistant",
-              content: [{ type: "output_text", text: responseText }],
-            },
-          ],
-        };
-      }
-
-      // 4) Last-resort raw text extraction.
-      if (parsed === null) {
-        parsed = extractAndParseJson(fullAssistantMessage, null);
-      }
-
-      window.postMessage({ data: parsed }, "*");
+      // A cut-off answer is not sent: the page asks for the rest of it.
+      reply.close();
     }
     (isConversationSource ? readConversationSource() : readStream()).catch((err) => console.error('SSE read error:', err));
     return response;
